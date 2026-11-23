@@ -356,3 +356,48 @@ runServer({ url: ${JSON.stringify(fake.url)}, config: { token: 'test-token' }, p
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('SIGTERM stops the daemon by itself, even when the peer stopped reading', async () => {
+  // An open WebSocket is a live handle: as long as the channel is not closed the process
+  // never leaves the event loop, and a session shutdown then waits for its stop timeout and
+  // SIGKILLs the daemon. The peer here is deaf, like a network that is already down — the
+  // close frame is never answered, exactly the case that used to hang.
+  const fake = await startFakeNode({ deaf: true })
+  const dir = mkdtempSync(join(tmpdir(), 'dshnc-sigterm-'))
+  const previousHome = process.env.DSHNC_HOME
+  process.env.DSHNC_HOME = dir
+  const store = openStore()
+  store.saveSettings({ server: fake.url })
+  store.setToken(fake.url, 'test-token')
+  const bin = fileURLToPath(new URL('../bin/dshnc.mjs', import.meta.url))
+  const child = spawn(process.execPath, [bin, 'daemon'], {
+    env: { ...process.env, DSHNC_HOME: dir },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let out = ''
+  child.stdout.on('data', (chunk) => { out += chunk })
+  child.stderr.on('data', (chunk) => { out += chunk })
+  try {
+    // the socket has to exist before the signal: it is what used to keep the daemon alive
+    await waitFor(() => fake.calls.sockets > 0, { timeoutMs: 15000 })
+    const signalledAt = Date.now()
+    child.kill('SIGTERM')
+    const status = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        resolve('timeout')
+      }, 15000)
+      child.on('exit', (code) => {
+        clearTimeout(timer)
+        resolve(code)
+      })
+    })
+    assert.equal(status, 0, `the daemon must leave on SIGTERM, got ${status}: ${out}`)
+    assert.ok(Date.now() - signalledAt < 5000, `leaving took ${Date.now() - signalledAt} ms: ${out}`)
+  } finally {
+    await fake.close().catch(() => {})
+    if (previousHome === undefined) delete process.env.DSHNC_HOME
+    else process.env.DSHNC_HOME = previousHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

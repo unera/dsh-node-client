@@ -34,6 +34,7 @@ export async function startFakeNode ({
   commandErrors = [],
   closeOnConnect = [],
   pushState = null,
+  deaf = false,
 } = {}) {
   const calls = {
     commands: [],
@@ -112,6 +113,9 @@ export async function startFakeNode ({
   })
   wss.on('connection', (ws) => {
     calls.sockets += 1
+    // `deaf` models the peer that is already gone: nothing is read any more, so the close
+    // frame of the client is never answered and its socket stays open
+    if (deaf) ws.pause()
     const drop = closeOnConnect.shift()
     if (drop) {
       // a bare number is a code, an object names the code and the reason as well:

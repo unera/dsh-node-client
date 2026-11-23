@@ -342,6 +342,11 @@ async function main (argvIn) {
         jobPlugin.stopAll()
       } catch {}
       controller.abort()
+      // A WebSocket to a peer that is already gone keeps its TCP handle open with nobody
+      // to answer the close frame, so the process would sit in the event loop until the
+      // service manager lost patience. The timer does not hold the loop by itself: if
+      // nothing is left open, the process leaves earlier.
+      setTimeout(() => process.exit(0), 2000).unref()
     }
     process.on('SIGINT', stop)
     process.on('SIGTERM', stop)
