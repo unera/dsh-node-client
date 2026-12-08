@@ -18,13 +18,17 @@ test('human consent is approved', async () => {
     }))
   assert.equal(out.code, 'approved')
   assert.equal(payload(out).approved, true)
+  assert.equal(payload(out).outcome, 'allow', 'исход называется так, как его ждёт сервер')
   assert.equal(activeApprovals(), 0, 'после ответа диалог снят с учёта')
 })
 
-test('human refusal is cancelled, not an error', async () => {
+test('human refusal is deny, and the answer is not a failed command', async () => {
   const out = await handleApproveCommand({ seq: 2, args: { id: 'b', text: 'нет?' }, timeout: 60 }, ctx(async () => false))
-  assert.equal(out.code, 'cancelled')
+  // `ok: true` matters: the queue drops `results` of a failed command, and "the person said
+  // no" is the answer we were asked for, not a failure of the command
+  assert.equal(out.ok, true)
   assert.equal(payload(out).approved, false)
+  assert.equal(payload(out).outcome, 'deny')
 })
 
 test('#INTERNAL.CANCEL by number closes a hanging question', async () => {
@@ -41,8 +45,9 @@ test('#INTERNAL.CANCEL by number closes a hanging question', async () => {
   assert.equal(payload(cancelled).cancelled, true, 'CANCEL обязан найти диалог, а не пустоту')
 
   const out = await pending
-  assert.equal(out.ok, false)
-  assert.equal(out.code, 'cancelled')
+  // the server took the question back: the answer says so, and it is still a command that ran
+  assert.equal(out.ok, true)
+  assert.equal(payload(out).outcome, 'cancelled')
   assert.equal(activeApprovals(), 0)
 })
 
